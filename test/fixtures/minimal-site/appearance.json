@@ -1,0 +1,11 @@
+{
+  "theme": { "name": "comic", "skin": "ink" },
+  "logo": { "type": "text", "value": "My Blog" },
+  "links": [{ "label": "代码仓库", "href": "https://github.com/your-name" }],
+  "footer": {
+    "copyright": "© 2026 Your Name",
+    "icp": "",
+    "police": "",
+    "policeCode": ""
+  }
+}

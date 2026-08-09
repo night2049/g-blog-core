@@ -1,0 +1,105 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: latest
+
+      - name: Install
+        shell: bash
+        run: bun install
+
+      - name: Test
+        shell: bash
+        run: bun test
+
+      - name: Typecheck
+        shell: bash
+        run: bun run typecheck
+
+      - name: External fixture with read-only Core
+        shell: bash
+        run: |
+          test ! -e .build
+          trap 'chmod -R u+w "$GITHUB_WORKSPACE"' EXIT
+          chmod -R a-w "$GITHUB_WORKSPACE"
+          bun run build:fixture
+          test ! -e .build
+
+  action-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Prepare dependency-free caller
+        shell: bash
+        run: |
+          mkdir .action
+          git archive HEAD | tar -x -C .action
+          rm -rf themes content
+          cp .action/test/fixtures/minimal-site/*.json .
+          cp -R .action/test/fixtures/minimal-site/themes .
+          cp -R .action/test/fixtures/minimal-site/content .
+          rm package.json bunfig.toml tsconfig.json
+          test ! -e package.json
+          test ! -e node_modules
+          mkdir -p site/data
+          git -C site init --quiet
+          printf '[]' > site/data/years.json
+          printf '{"coreVersion":"1.0.1"}' > site/data/gblog-build.json
+
+      - name: Reject empty full input
+        id: empty-full
+        continue-on-error: true
+        uses: ./.action
+        with:
+          full: ""
+
+      - name: Verify empty full rejection
+        if: steps.empty-full.outcome != 'failure'
+        shell: bash
+        run: exit 1
+
+      - name: Reject invalid full input
+        id: invalid-full
+        continue-on-error: true
+        uses: ./.action
+        with:
+          full: "yes"
+
+      - name: Verify invalid full rejection
+        if: steps.invalid-full.outcome != 'failure'
+        shell: bash
+        run: exit 1
+
+      - name: Build through Action without caller dependencies
+        uses: ./.action
+        with:
+          site-dir: site
+          full: "false"
+
+      - name: Verify Action output and dependency boundary
+        shell: bash
+        run: |
+          test -f site/app.css
+          test -f site/data/gblog-build.json
+          test ! -e package.json
+          test ! -e node_modules

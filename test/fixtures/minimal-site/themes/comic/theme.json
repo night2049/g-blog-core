@@ -1,0 +1,19 @@
+{
+  "defaultSkin": "ink",
+  "mains": {
+    "post": "main-post.html",
+    "page": "main-page.html",
+    "home": "main-list.html",
+    "archive": "main-list.html",
+    "tag": "main-list.html",
+    "dir": "main-list.html",
+    "tags": "main-list.html",
+    "error": "main-list.html"
+  },
+  "scripts": {
+    "home": ["browse.js", "app.js", "comic-tag-rough.js"]
+  },
+  "nav": [],
+  "widgets": {},
+  "assets": ["asset.css", "favicon.svg", "icons/logo.svg"]
+}
