@@ -124,10 +124,12 @@ describe("runIncrementalLocal 独立页", () => {
   test("删除文件: 移除独立页", async () => {
     const fs = memFileStore({
       "localabout.html": "old",
+      "def/local.webp": "local",
       "pages.json": JSON.stringify([{ nodeId: "def", url: "localabout.html", title: "关于" }]),
     });
     await run(fs, { upserts: [], removes: ["def"] });
     expect("localabout.html" in fs.dump()).toBe(false);
+    expect("def/local.webp" in fs.dump()).toBe(false);
     expect(JSON.parse(fs.dump()["pages.json"]!).length).toBe(0);
   });
 });

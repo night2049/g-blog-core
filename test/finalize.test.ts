@@ -194,4 +194,27 @@ describe("finalizeContent sanitizer 与远程来源上下文", () => {
     expect(html).not.toContain("jwt=");
     expect(html).toContain(`${relPrefix}${hashUrl(canonical)}.png`);
   });
+
+  test("verified signed URL 下载失败回退 canonical，不泄漏 JWT", async () => {
+    const signed =
+      "https://private-user-images.githubusercontent.com/1/2-d3455b90-f94f-4013-a00a-ebaff090635e.png?jwt=top-secret";
+    const canonical =
+      "https://github.com/user-attachments/assets/d3455b90-f94f-4013-a00a-ebaff090635e";
+    const images: RemoteImageDownloader = {
+      resolve: () => ({ kind: "download", url: signed, cacheUrl: canonical }),
+      download: async () => null,
+    };
+
+    const { html } = await finalizeContent(`<img src="${signed}">`, {
+      fs: memFileStore(),
+      imgDir,
+      relPrefix,
+      images,
+      imageSource: { kind: "github-issue", repo: "owner/repo", issueNumber: 3 },
+    });
+
+    expect(html).toContain(canonical);
+    expect(html).not.toContain("private-user-images");
+    expect(html).not.toContain("jwt=");
+  });
 });

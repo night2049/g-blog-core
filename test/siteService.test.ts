@@ -22,8 +22,8 @@ test("Core build metadata 仅接受非空版本并按固定结构写入", () => 
   const fs = memFileStore({ "data/gblog-build.json": '{"coreVersion":"1.0.0"}' });
   expect(readBuildCoreVersion(fs)).toBe("1.0.0");
   expect(readBuildCoreVersion({ ...fs, read: () => { throw new Error("EISDIR"); } })).toBeNull();
-  writeBuildCoreVersion(fs, "1.0.2");
-  expect(fs.read("data/gblog-build.json")).toBe('{\n  "coreVersion": "1.0.2"\n}\n');
+  writeBuildCoreVersion(fs, "1.0.0");
+  expect(fs.read("data/gblog-build.json")).toBe('{\n  "coreVersion": "1.0.0"\n}\n');
 });
 
 test("writePostPage 写 <postDir>/node_id.html", () => {
