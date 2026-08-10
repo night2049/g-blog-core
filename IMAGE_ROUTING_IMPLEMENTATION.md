@@ -61,17 +61,22 @@ https://private-user-images.githubusercontent.com/<owner-id>/<asset-id>-<uuid>.<
 ### 3.3 决策
 
 ```ts
-function resolveRemoteImage(
+async function resolveRemoteImage(
   originalUrl: string,
   source: ImageSource,
-): { kind: "passthrough" } | { kind: "download"; url: string };
+): Promise<{ kind: "passthrough" } | { kind: "download"; url: string }>;
 ```
 
 决策顺序：
 
 1. 原 URL 精确命中 verified private signed rule：`download(originalUrl)`。
-2. 原 URL 是 canonical attachment，且当前 Issue 的 private attachment map 含同一 UUID：`download(mappedSignedUrl)`。
-3. 其余 URL：`passthrough`。
+2. 原 URL 是 canonical attachment，且当前 Issue 的 attachment map 含同一 UUID：对原 canonical URL发一次匿名 `HEAD`、不跟随 redirect。
+   - 首跳 `2xx/3xx`：public，`passthrough`。
+   - 首跳 `404`：确认 private，`download(mappedSignedUrl)`。
+   - 其它状态、timeout或网络失败：无法确认 private，`passthrough`。
+3. 其余 URL：`passthrough`，不发请求。
+
+真实验收确认：private Issue 的 `body_html`会把正文中引用的 public attachment也包装成 signed URL；因此不能仅凭 attachment map命中判定 private。实测同次验收中 public canonical匿名 `HEAD`首跳为 `302`，private canonical为 `404`。
 
 不要实现 public GitHub host 列表。默认 `passthrough` 自动覆盖 public GitHub 和第三方域名，避免未来 GitHub CDN 域名变化带来维护。
 
@@ -202,7 +207,7 @@ Map<canonicalUuid, verifiedSignedUrl>
 ### 5.5 `src/app/runIncremental.ts`
 
 - 先读取事件 Issue。
-- private 且当前 Issue 需要渲染时，用 `getIssueByNumber`获取含 `body_html`的最新 Issue。
+- private 且当前 Issue 需要渲染时，用 `getIssueByNumber`获取一次 `body_html`；事件正文、标签和状态仍以 webhook payload为准。
 - 删除、关闭、未发布 Issue继续使用事件数据。
 
 ### 5.6 `src/app/incrementalCore.ts`
@@ -228,7 +233,7 @@ Map<canonicalUuid, verifiedSignedUrl>
 
 - 删除 Markdown API解析。
 - 根据原 URL、`ImageSource.bodyHtml`、现有 rules返回 `download`或 `passthrough`。
-- 只有 `download`决策允许发出网络请求。
+- 只有 attachment map命中的歧义 canonical允许一次匿名 `HEAD`分类；只有 `download`决策允许图片 `GET`。
 - 下载 mapped signed URL时，缓存名仍以原 canonical URL为输入，不能使用含 JWT 的 signed URL。
 - Token 只发送到 `api.github.com`；图片请求和 redirect 永不携带 Token。
 
@@ -250,6 +255,7 @@ Map<canonicalUuid, verifiedSignedUrl>
 
 - 协议：仅 HTTPS。
 - 单请求 timeout：20秒，使用 `AbortSignal.timeout(20_000)`。
+- canonical可见性探测：匿名 `HEAD`、`redirect: "manual"`；同一 URL进程内只探测一次。
 - redirect：保留现有最多5次；每跳重新验证 exact allowed host和HTTPS。
 - Authorization：任何图片请求、redirect请求都不得携带。
 
@@ -276,7 +282,7 @@ original canonical URL + remote-processing-version + webp.enabled + webp.quality
 
 ### 6.4 并发
 
-保持现有串行下载。本次 public、第三方下载数量已降为零；没有测量数据前不增加并发池或配置。
+保持现有串行下载。public、第三方图片 `GET`数量为零；private Issue 中 attachment map命中的 canonical可能增加一次匿名 `HEAD`。没有测量数据前不增加并发池或配置。
 
 ## 7. 自动化测试
 
@@ -296,7 +302,8 @@ original canonical URL + remote-processing-version + webp.enabled + webp.quality
 
 - 一个 `body_html`含多张 private附件时一次解析全部。
 - 不再调用 `/markdown`。
-- public canonical返回 passthrough，fetch调用0次。
+- attachment map未命中的 public canonical返回 passthrough，fetch调用0次。
+- private `body_html`包装出的 public canonical只调用一次匿名 `HEAD`，不请求 signed URL。
 - `user-images.githubusercontent.com`返回 passthrough，fetch调用0次。
 - 第三方 URL返回 passthrough，fetch调用0次。
 - verified private signed URL下载成功。

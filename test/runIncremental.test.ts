@@ -330,7 +330,7 @@ test("发布含远程图: GitHub issue 来源语义传给图片下载器", async
   ]);
 });
 
-test("private published 增量只取一次最新 Issue，并把 body_html 传给图片路由", async () => {
+test("private published 增量只取一次 body_html，不覆盖事件标签和正文", async () => {
   const eventIssue = makeIssue({
     number: 77,
     node_id: "I_private",
@@ -338,14 +338,18 @@ test("private published 增量只取一次最新 Issue，并把 body_html 传给
   });
   const latest = {
     ...eventIssue,
+    title: "API 响应不得覆盖事件标题",
+    body: "API 响应不得覆盖事件正文",
+    labels: [],
     body_html:
       '<p><img src="https://private-user-images.githubusercontent.com/1/2-d3455b90-f94f-4013-a00a-ebaff090635e.png?jwt=x"></p>',
   };
   let gets = 0;
   const seen: ImageSource[] = [];
+  const fs = memFileStore();
   await runIncremental({
     events: fakeEventSource(eventIssue, "edited"),
-    fs: memFileStore(),
+    fs,
     md,
     cfg,
     repo: "owner/repo",
@@ -370,6 +374,8 @@ test("private published 增量只取一次最新 Issue，并把 body_html 传给
     },
   });
   expect(gets).toBe(1);
+  expect(fs.dump()["post/I_private.html"]).toContain(eventIssue.title);
+  expect(fs.dump()["post/I_private.html"]).not.toContain(latest.title);
   expect(seen[0]).toEqual({
     kind: "github-issue",
     repo: "owner/repo",

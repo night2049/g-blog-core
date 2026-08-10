@@ -49,8 +49,11 @@ export async function runIncremental(deps: IncrementalDeps): Promise<void> {
     action !== "deleted" &&
     issue.state === "open" &&
     isPublished(issue, cfg.build.publishedLabel)
-  )
-    issue = await deps.api.getIssueByNumber(deps.repo, issue.number);
+  ) {
+    const latest = await deps.api.getIssueByNumber(deps.repo, issue.number);
+    // webhook 决定本次事件语义；API 只补 webhook 缺失的 rendered attachment 信息。
+    issue = { ...issue, body_html: latest.body_html };
+  }
   const postDir = cfg.build.postDir;
   const core: IncrementalCoreDeps = {
     fs,

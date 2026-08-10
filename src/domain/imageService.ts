@@ -134,7 +134,8 @@ export async function processImages(
   const rewrite = new Map<string, string>();
 
   for (const url of urls) {
-    const decision = deps.decisions?.get(url) ?? downloader.resolve(url, deps.imageSource);
+    const decision =
+      deps.decisions?.get(url) ?? (await downloader.resolve(url, deps.imageSource));
     if (decision.kind === "passthrough") continue;
     const hash = hashUrl(decision.cacheUrl, deps.webp);
     const hit = existing.find((name) => name.startsWith(hash + "."));

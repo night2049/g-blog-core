@@ -57,13 +57,21 @@ export function createImageDownloader(
 ): RemoteImageDownloader {
   const policy = normalizeAuthPolicy(authPolicy);
   const attachmentMaps = new Map<string, Map<string, string>>();
-  const resolve = (url: string, source?: ImageSource): RemoteImageDecision =>
-    resolveRemoteImage(url, source, policy, attachmentMaps);
+  const privateCanonicalChecks = new Map<string, Promise<boolean>>();
+  const resolve = (url: string, source?: ImageSource): Promise<RemoteImageDecision> =>
+    resolveRemoteImage(
+      url,
+      source,
+      policy,
+      attachmentMaps,
+      privateCanonicalChecks,
+      fetchImpl,
+    );
   return {
     resolve,
     async download(url, source) {
       try {
-        const decision = resolve(url, source);
+        const decision = await resolve(url, source);
         if (decision.kind === "passthrough") return null;
         const res = await fetchVerifiedSignedImage(decision.url, source, fetchImpl, policy);
         if (!res) return null;
@@ -82,12 +90,14 @@ function normalizeAuthPolicy(policy?: ImageAuthPolicy): ResolvedImageAuthPolicy 
   };
 }
 
-function resolveRemoteImage(
+async function resolveRemoteImage(
   rawUrl: string,
   source: ImageSource | undefined,
   policy: ResolvedImageAuthPolicy,
   attachmentMaps: Map<string, Map<string, string>>,
-): RemoteImageDecision {
+  privateCanonicalChecks: Map<string, Promise<boolean>>,
+  fetchImpl: typeof fetch,
+): Promise<RemoteImageDecision> {
   if (
     source?.kind !== "github-issue" ||
     !policy.contentRepo ||
@@ -120,7 +130,11 @@ function resolveRemoteImage(
     if (rule.sourceRepo !== source.repo) continue;
     const uuid = canonicalAttachmentUuid(rawUrl, rule);
     const url = uuid ? attachments.get(uuid) : undefined;
-    if (uuid && url)
+    if (
+      uuid &&
+      url &&
+      (await isConfirmedPrivateCanonical(rawUrl, fetchImpl, privateCanonicalChecks))
+    )
       return {
         kind: "download",
         url,
@@ -128,6 +142,38 @@ function resolveRemoteImage(
       };
   }
   return { kind: "passthrough" };
+}
+
+async function isConfirmedPrivateCanonical(
+  canonicalUrl: string,
+  fetchImpl: typeof fetch,
+  cache: Map<string, Promise<boolean>>,
+): Promise<boolean> {
+  let check = cache.get(canonicalUrl);
+  if (!check) {
+    check = probePrivateCanonical(canonicalUrl, fetchImpl);
+    cache.set(canonicalUrl, check);
+  }
+  return await check;
+}
+
+async function probePrivateCanonical(
+  canonicalUrl: string,
+  fetchImpl: typeof fetch,
+): Promise<boolean> {
+  try {
+    const res = await fetchImpl(canonicalUrl, {
+      method: "HEAD",
+      headers: { "User-Agent": "gblog-builder" },
+      redirect: "manual",
+      signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
+    });
+    // 实测 public canonical 首跳 302，private canonical 匿名首跳 404。
+    // 只把 404 视为确认 private；其它状态和网络失败均保守透传。
+    return res.status === 404;
+  } catch {
+    return false;
+  }
 }
 
 function matchingSignedRule(

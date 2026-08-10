@@ -52,7 +52,7 @@ export async function finalizeContent(
   const allowedSensitiveImages = new Set<string>();
   if (deps.images) {
     for (const url of extractImageUrls(out)) {
-      const decision = deps.images.resolve(url, deps.imageSource);
+      const decision = await deps.images.resolve(url, deps.imageSource);
       remoteDecisions.set(url, decision);
       if (decision.kind === "download") allowedSensitiveImages.add(url);
     }

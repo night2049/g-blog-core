@@ -346,7 +346,10 @@ download(url: string, source?: ImageSource): Promise<DownloadedImage | null>;
 }
 
 export interface RemoteImageDownloader extends ImageDownloader {
-  resolve(url: string, source?: ImageSource): RemoteImageDecision;
+  resolve(
+    url: string,
+    source?: ImageSource,
+  ): RemoteImageDecision | Promise<RemoteImageDecision>;
 }
 
 // 端口: 模板提供者. 按名取模板字符串, 解耦模板来源 (文件系统/内存/远程), 便于替换模板.

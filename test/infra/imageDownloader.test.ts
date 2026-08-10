@@ -57,7 +57,7 @@ describe("远程图片路由", () => {
       "https://www.w3.org/Icons/w3c_home.png",
     ];
     for (const url of urls) {
-      expect(dl.resolve(url, source())).toEqual({ kind: "passthrough" });
+      expect(await dl.resolve(url, source())).toEqual({ kind: "passthrough" });
       expect(await dl.download(url, source())).toBeNull();
     }
     expect(await dl.download(canonical(UUID_A), { kind: "local-markdown" })).toBeNull();
@@ -67,10 +67,12 @@ describe("远程图片路由", () => {
   test("一次 body_html 提供多张 private 附件，不调用 Markdown API", async () => {
     const signedA = signed(UUID_A, "2", "a");
     const signedB = signed(UUID_B, "3", "b");
-    const calls: { url: string; auth?: string }[] = [];
+    const calls: { url: string; method: string; auth?: string }[] = [];
     const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const headers = init?.headers as Record<string, string> | undefined;
-      calls.push({ url: String(input), auth: headers?.Authorization });
+      const method = init?.method ?? "GET";
+      calls.push({ url: String(input), method, auth: headers?.Authorization });
+      if (method === "HEAD") return new Response(null, { status: 404 });
       return new Response(PNG_1x1, { headers: { "content-type": "image/png" } });
     }) as unknown as typeof fetch;
     const dl = downloader(fetchImpl);
@@ -79,24 +81,46 @@ describe("远程图片路由", () => {
     expect((await dl.download(canonical(UUID_A), issue))?.ext).toBe("png");
     expect((await dl.download(canonical(UUID_B), issue))?.ext).toBe("png");
     expect(calls).toEqual([
-      { url: signedA, auth: undefined },
-      { url: signedB, auth: undefined },
+      { url: canonical(UUID_A), method: "HEAD", auth: undefined },
+      { url: signedA, method: "GET", auth: undefined },
+      { url: canonical(UUID_B), method: "HEAD", auth: undefined },
+      { url: signedB, method: "GET", auth: undefined },
     ]);
     expect(calls.some((call) => call.url.includes("/markdown"))).toBe(false);
+  });
+
+  test("private body_html 中的 public canonical 只匿名 HEAD 并 passthrough", async () => {
+    const signedA = signed(UUID_A);
+    const calls: { url: string; method: string }[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), method: init?.method ?? "GET" });
+      return new Response(null, {
+        status: 302,
+        headers: { location: signedA },
+      });
+    }) as unknown as typeof fetch;
+    const dl = downloader(fetchImpl);
+    const issue = source(`<img src="${signedA}">`);
+
+    expect(await dl.resolve(canonical(UUID_A), issue)).toEqual({ kind: "passthrough" });
+    expect(await dl.download(canonical(UUID_A), issue)).toBeNull();
+    expect(calls).toEqual([{ url: canonical(UUID_A), method: "HEAD" }]);
   });
 
   test("只读 img[src]，重复 UUID 保留首个 verified signed URL", async () => {
     const first = signed(UUID_A, "2", "first");
     const second = signed(UUID_A, "3", "second");
     const seen: string[] = [];
-    const fetchImpl = (async (input: RequestInfo | URL) => {
-      seen.push(String(input));
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      seen.push(url);
+      if (init?.method === "HEAD") return new Response(null, { status: 404 });
       return new Response(PNG_1x1, { headers: { "content-type": "image/png" } });
     }) as unknown as typeof fetch;
     const dl = downloader(fetchImpl);
     const issue = source(`<a href="${second}">x</a><img src="${first}"><img src="${second}">`);
     await dl.download(canonical(UUID_A), issue);
-    expect(seen).toEqual([first]);
+    expect(seen).toEqual([canonical(UUID_A), first]);
   });
 
   test("verified signed URL 可直接下载；cacheUrl 归一化且不含 JWT", async () => {
@@ -107,7 +131,7 @@ describe("远程图片路由", () => {
       return new Response(PNG_1x1, { headers: { "content-type": "image/png" } });
     }) as unknown as typeof fetch;
     const dl = downloader(fetchImpl);
-    expect(dl.resolve(url, source())).toEqual({
+    expect(await dl.resolve(url, source())).toEqual({
       kind: "download",
       url,
       cacheUrl: canonical(UUID_A),
