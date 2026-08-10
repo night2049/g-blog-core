@@ -16,7 +16,7 @@ import katex from "katex";
 import type {
   EventSource,
   GitHubApi,
-  ImageDownloader,
+  RemoteImageDownloader,
   Markdown,
   RawIssue,
 } from "../src/domain/types.ts";
@@ -250,15 +250,26 @@ function withMath(base: Markdown): Markdown {
 }
 
 export type EventPayloadResult =
-  | { ok: true; hasIssuePayload: boolean }
+  | {
+      ok: true;
+      hasIssuePayload: boolean;
+      repositoryPrivate: boolean | null;
+    }
   | { ok: false; reason: string };
 
 // 事件文件是否含 issue 载荷 (区分 issues 事件与 push 事件); 解析失败由策略 fail closed -> full.
 export function readEventPayload(eventPath: string | undefined): EventPayloadResult {
-  if (!eventPath) return { ok: true, hasIssuePayload: false };
+  if (!eventPath)
+    return { ok: true, hasIssuePayload: false, repositoryPrivate: null };
   try {
     const payload = JSON.parse(readFileSync(eventPath, "utf8"));
-    return { ok: true, hasIssuePayload: Boolean(payload && payload.issue) };
+    const repositoryPrivate = payload?.repository?.private;
+    return {
+      ok: true,
+      hasIssuePayload: Boolean(payload && payload.issue),
+      repositoryPrivate:
+        typeof repositoryPrivate === "boolean" ? repositoryPrivate : null,
+    };
   } catch (e) {
     return { ok: false, reason: "事件 payload 解析失败: " + String(e) };
   }
@@ -487,8 +498,13 @@ function escapeXml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function fixtureImageDownloader(): ImageDownloader {
+function fixtureImageDownloader(): RemoteImageDownloader {
   return {
+    resolve(url) {
+      return /^https:\/\/fixture\.gblog\.local\/image-\d+\.svg$/.test(url)
+        ? { kind: "download", url, cacheUrl: url }
+        : { kind: "passthrough" };
+    },
     async download(url) {
       const m = url.match(/^https:\/\/fixture\.gblog\.local\/image-(\d+)\.svg$/);
       if (!m) return null;
@@ -725,6 +741,7 @@ export async function buildSite(options: BuildOptions): Promise<void> {
 
   const eventPath = process.env.GITHUB_EVENT_PATH;
   const eventResult = readEventPayload(eventPath);
+  const repositoryPrivate = eventResult.ok ? eventResult.repositoryPrivate : null;
   const changedResult = computeChangedPaths();
   const changedFiles = changedResult.ok ? changedResult.files : [];
   if (!eventResult.ok)
@@ -754,21 +771,24 @@ export async function buildSite(options: BuildOptions): Promise<void> {
   let api: GitHubApi | undefined;
   let repo: string | undefined;
   let events: EventSource | undefined;
-  let images: ImageDownloader | undefined;
+  let images: RemoteImageDownloader | undefined;
   let localPosts: LocalPost[] | undefined;
   let localChanges: { upserts: LocalPost[]; removes: string[] } | undefined;
   // 本地相对图 reader 工厂 (full 与 incrementalLocal 共用; 端口-适配器: app 不直接 new infra).
   const localImageReader = (dir: string) => createLocalImageReader(dir, cfg.content.webp);
   if (strategy === "full") {
-    api = createGitHubApi(requireEnv("GITHUB_TOKEN"));
     repo = requireEnv("CONTENT_REPO");
+    api = createGitHubApi(
+      requireEnv("GITHUB_TOKEN"),
+      undefined,
+      repositoryPrivate !== false,
+    );
     images = createImageDownloader(
       process.env.CONTENT_PAT || requireEnv("GITHUB_TOKEN"),
       undefined,
       cfg.content.webp,
       {
         contentRepo: repo,
-        verifiedAttachmentRules: [],
         githubAttachmentResolutionRules: createGitHubIssueAttachmentResolutionRules(repo),
       },
     );
@@ -776,13 +796,14 @@ export async function buildSite(options: BuildOptions): Promise<void> {
   } else if (strategy === "incremental") {
     repo = requireEnv("CONTENT_REPO");
     events = createEventSource(requireEnv("GITHUB_EVENT_PATH"));
+    if (repositoryPrivate !== false)
+      api = createGitHubApi(requireEnv("GITHUB_TOKEN"), undefined, true);
     images = createImageDownloader(
       process.env.CONTENT_PAT || process.env.GITHUB_TOKEN,
       undefined,
       cfg.content.webp,
       {
         contentRepo: repo,
-        verifiedAttachmentRules: [],
         githubAttachmentResolutionRules: createGitHubIssueAttachmentResolutionRules(repo),
       },
     );
@@ -811,6 +832,7 @@ export async function buildSite(options: BuildOptions): Promise<void> {
     localPosts,
     localChanges,
     localImageReader,
+    repositoryPrivate,
   });
   // CSS 在产物写出后编译: full 策略会先清空站点根 (cleanSiteRoot), 故 app.css 必须在 run 之后产出, 避免被清理删除.
   await compileCss(workspaceFs, siteFs, cfg, sources, coreRoot, tempRoot, corePackage.dependencies);

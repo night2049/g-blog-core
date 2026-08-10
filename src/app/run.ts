@@ -8,6 +8,7 @@ import type {
   GitHubApi,
   Highlighter,
   ImageDownloader,
+  RemoteImageDownloader,
   LocalPost,
   Markdown,
   TemplateProvider,
@@ -103,12 +104,13 @@ export interface RunDeps {
   assetsDir: string;
   feedRenderer: FeedRenderer;
   highlighter?: Highlighter;
-  images?: ImageDownloader;
-  // full 专属 (装配层按策略惰性构造, reassemble 无需 token)
+  images?: RemoteImageDownloader;
+  // GitHub API 按策略惰性构造: full 必需; private incremental 按需取 body_html.
   api?: GitHubApi;
   repo?: string;
   // incremental 专属
   events?: EventSource;
+  repositoryPrivate?: boolean | null;
   // 本地 md 双源 (装配层注入): full 用 localPosts; incrementalLocal 用 localChanges; 二者共用 localImageReader.
   localPosts?: LocalPost[];
   localChanges?: { upserts: LocalPost[]; removes: string[] };
@@ -152,6 +154,8 @@ export async function run(deps: RunDeps): Promise<Strategy> {
       feedRenderer: deps.feedRenderer,
       images: deps.images,
       highlighter: deps.highlighter,
+      api: deps.api,
+      repositoryPrivate: deps.repositoryPrivate,
     });
   } else if (strategy === "incrementalLocal") {
     if (!deps.localChanges) throw new Error("incrementalLocal 策略缺少 localChanges 装配");

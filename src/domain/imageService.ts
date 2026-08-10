@@ -2,11 +2,25 @@
 // 判存跳过: 目标文件夹已存在同 hash 文件则不重复写入. 失败保留原链接.
 import { createHash } from "node:crypto";
 import { parseFragment, serialize } from "parse5";
-import type { FileStore, ImageDownloader, ImageSource } from "./types.ts";
+import type {
+  FileStore,
+  ImageDownloader,
+  ImageSource,
+  RemoteImageDecision,
+  RemoteImageDownloader,
+} from "./types.ts";
 
-// 基于 URL 的稳定哈希: 同一 URL 跨构建得到同名文件, 天然去重.
-export function hashUrl(url: string): string {
-  return createHash("sha1").update(url).digest("hex").slice(0, 16);
+const REMOTE_IMAGE_PROCESSING_VERSION = "2";
+
+// 远程图缓存键: canonical URL + 处理版本 + 输出参数; 禁止传 signed URL/JWT.
+export function hashUrl(
+  url: string,
+  webp: WebpHashConfig = { enabled: false, quality: 0 },
+): string {
+  return createHash("sha1")
+    .update(url + "\0" + REMOTE_IMAGE_PROCESSING_VERSION + "\0" + webp.enabled + "\0" + webp.quality)
+    .digest("hex")
+    .slice(0, 16);
 }
 
 export interface WebpHashConfig {
@@ -103,11 +117,13 @@ export function extractLocalImagePaths(html: string): string[] {
 export async function processImages(
   html: string,
   deps: {
-    downloader: ImageDownloader;
+    downloader: RemoteImageDownloader;
     fs: FileStore;
     imgDir: string;
     relPrefix: string;
     imageSource?: ImageSource;
+    webp?: WebpHashConfig;
+    decisions?: ReadonlyMap<string, RemoteImageDecision>;
   },
 ): Promise<{ html: string; assets: string[]; dims: Record<string, ImageDim> }> {
   const { downloader, fs, imgDir, relPrefix } = deps;
@@ -118,7 +134,10 @@ export async function processImages(
   const rewrite = new Map<string, string>();
 
   for (const url of urls) {
-    const hash = hashUrl(url);
+    const decision =
+      deps.decisions?.get(url) ?? (await downloader.resolve(url, deps.imageSource));
+    if (decision.kind === "passthrough") continue;
+    const hash = hashUrl(decision.cacheUrl, deps.webp);
     const hit = existing.find((name) => name.startsWith(hash + "."));
     if (hit) {
       console.log("[图片] 已存在, 跳过下载");
@@ -127,13 +146,14 @@ export async function processImages(
       continue;
     }
 
-    const res = await downloader.download(url, deps.imageSource);
+    const res = await downloader.download(decision.url, deps.imageSource);
     if (!res) {
       console.log("[图片] 下载失败, 保留原链接");
       continue;
     }
     const name = hash + "." + res.ext;
     fs.writeBytes(imgDir + "/" + name, res.bytes);
+    existing.push(name);
     const relSrc = relPrefix + name;
     rewrite.set(url, relSrc);
     assets.push(imgDir + "/" + name);

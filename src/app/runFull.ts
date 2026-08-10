@@ -13,6 +13,7 @@ import type {
   Manifest,
   PageManifest,
   ImageDownloader,
+  RemoteImageDownloader,
   Markdown,
   RawIssue,
   TemplateProvider,
@@ -55,7 +56,7 @@ export interface FullDeps {
   chrome: ChromeVars; // 构建期派生的外壳片段
   assetsDir: string; // 主题 assets 目录 (拷贝客户端脚本)
   feedRenderer: FeedRenderer;
-  images?: ImageDownloader; // 远程图下载器
+  images?: RemoteImageDownloader; // 远程图下载器
   highlighter?: Highlighter;
   // 本地 md 双源 (装配层注入): localPosts 为合成 RawIssue 列表;
   // localImageReader 为按 md 文件目录构造本地相对图 reader 的工厂 (端口-适配器: app 不直接 new infra).
@@ -182,7 +183,12 @@ export async function runFull(deps: FullDeps): Promise<void> {
 
   if (repo) {
     for (const issue of issues)
-      await processOne(issue, undefined, { kind: "github-issue", repo, issueNumber: issue.number });
+      await processOne(issue, undefined, {
+        kind: "github-issue",
+        repo,
+        issueNumber: issue.number,
+        bodyHtml: issue.body_html,
+      });
   }
   // 本地 md: 文章与独立页均传本地图 reader (按其 md 文件目录解析相对图).
   for (const lp of localPosts ?? []) {
