@@ -25,7 +25,7 @@ import { decideAction, decidePageAction } from "../domain/publishPolicy.ts";
 import { isPageIssue, nodeIdFromUrl, postImgDir } from "../domain/postService.ts";
 import { renderPageHtml, renderStandalonePageHtml } from "../domain/template.ts";
 import { finalizeContent, enrichPostContent } from "../domain/finalize.ts";
-import { deletePostPage, writePostPage } from "../domain/siteService.ts";
+import { deleteImageDir, deletePostPage, writePostPage } from "../domain/siteService.ts";
 
 interface IncrementalCoreBaseDeps {
   fs: FileStore;
@@ -112,6 +112,7 @@ export async function applyIncrementalIssue(
     const pg = pages.find((p) => p.nodeId === issue.node_id);
     if (pg) {
       fs.remove(pg.url);
+      deleteImageDir(fs, issue.node_id);
       pages = removePageByNodeId(pages, issue.node_id);
       changed = true;
     }
@@ -144,6 +145,7 @@ export async function applyIncrementalIssue(
       case "unpublish": {
         console.log("[增量] 独立页下线 " + a.url);
         fs.remove(a.url!);
+        deleteImageDir(fs, issue.node_id);
         pages = removePageByNodeId(pages, issue.node_id);
         changed = true;
         break;
@@ -162,6 +164,7 @@ export async function applyIncrementalIssue(
   const pg = pages.find((p) => p.nodeId === issue.node_id);
   if (pg) {
     fs.remove(pg.url);
+    deleteImageDir(fs, issue.node_id);
     pages = removePageByNodeId(pages, issue.node_id);
     changed = true;
   }
@@ -246,6 +249,7 @@ export function applyIncrementalRemove(
   const pg = pages.find((p) => p.nodeId === nodeId);
   if (pg) {
     fs.remove(pg.url);
+    deleteImageDir(fs, nodeId);
     pages = removePageByNodeId(pages, nodeId);
     changed = true;
   }

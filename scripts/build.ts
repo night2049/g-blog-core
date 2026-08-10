@@ -233,6 +233,16 @@ function requireEnv(key: string): string {
   return v;
 }
 
+export function resolveGitHubApiToken(
+  repositoryPrivate: boolean | null,
+  githubToken?: string,
+  contentPat?: string,
+): string {
+  const token = repositoryPrivate !== false ? contentPat || githubToken : githubToken;
+  if (!token) throw new Error("缺少环境变量: GITHUB_TOKEN");
+  return token;
+}
+
 // 数学装饰器: 包裹 Markdown 端口. render 前用 protectMath 抽出 $…$/$$…$$ 换占位 (排除代码),
 // 底层渲染后用 restoreMath + katex.renderToString 回填. 无公式时走原始 render 不改动.
 // 装配于此单一装配点 (postService 不感知); 仅 cfg.content.math.enabled 时启用.
@@ -779,7 +789,7 @@ export async function buildSite(options: BuildOptions): Promise<void> {
   if (strategy === "full") {
     repo = requireEnv("CONTENT_REPO");
     api = createGitHubApi(
-      requireEnv("GITHUB_TOKEN"),
+      resolveGitHubApiToken(repositoryPrivate, process.env.GITHUB_TOKEN, process.env.CONTENT_PAT),
       undefined,
       repositoryPrivate !== false,
     );
@@ -797,7 +807,11 @@ export async function buildSite(options: BuildOptions): Promise<void> {
     repo = requireEnv("CONTENT_REPO");
     events = createEventSource(requireEnv("GITHUB_EVENT_PATH"));
     if (repositoryPrivate !== false)
-      api = createGitHubApi(requireEnv("GITHUB_TOKEN"), undefined, true);
+      api = createGitHubApi(
+        resolveGitHubApiToken(repositoryPrivate, process.env.GITHUB_TOKEN, process.env.CONTENT_PAT),
+        undefined,
+        true,
+      );
     images = createImageDownloader(
       process.env.CONTENT_PAT || process.env.GITHUB_TOKEN,
       undefined,

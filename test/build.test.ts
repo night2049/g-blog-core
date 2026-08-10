@@ -12,11 +12,24 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildSite, findCoreRoot, main, resolveSiteRoot } from "../scripts/build.ts";
+import {
+  buildSite,
+  findCoreRoot,
+  main,
+  resolveGitHubApiToken,
+  resolveSiteRoot,
+} from "../scripts/build.ts";
 
 const coreRoot = findCoreRoot();
 const fixtureRoot = join(coreRoot, "test", "fixtures", "minimal-site");
 const temp = () => mkdtempSync(join(tmpdir(), "g-blog-core-test-"));
+
+test("private API 优先使用 content-pat，public 仍使用 GITHUB_TOKEN", () => {
+  expect(resolveGitHubApiToken(true, "github", "pat")).toBe("pat");
+  expect(resolveGitHubApiToken(null, "github", "pat")).toBe("pat");
+  expect(resolveGitHubApiToken(false, "github", "pat")).toBe("github");
+  expect(() => resolveGitHubApiToken(true)).toThrow("GITHUB_TOKEN");
+});
 
 function fixtureBuild() {
   const root = temp();
@@ -95,7 +108,7 @@ test("树外 fixture 使用 Core 依赖、runtime fallback 和主题 override �
       ".bg-fuchsia-950",
     );
     expect(JSON.parse(readFileSync(join(roots.siteRoot, "data", "gblog-build.json"), "utf8"))).toEqual({
-      coreVersion: "1.0.2",
+      coreVersion: "1.0.0",
     });
     expect(existsSync(join(coreRoot, ".build"))).toBe(hadCoreBuildDir);
     expect(existsSync(join(roots.workspaceRoot, ".build"))).toBe(false);
@@ -249,7 +262,7 @@ test("非法 metadata 目录按 full 恢复", async () => {
     mkdirSync(join(roots.siteRoot, "data", "gblog-build.json"), { recursive: true });
     await buildSite({ ...roots, coreRoot, forceFull: false, fixture: true });
     expect(JSON.parse(readFileSync(join(roots.siteRoot, "data", "gblog-build.json"), "utf8"))).toEqual({
-      coreVersion: "1.0.2",
+      coreVersion: "1.0.0",
     });
   } finally {
     rmSync(roots.root, { recursive: true, force: true });

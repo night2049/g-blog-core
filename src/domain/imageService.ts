@@ -148,7 +148,8 @@ export async function processImages(
 
     const res = await downloader.download(decision.url, deps.imageSource);
     if (!res) {
-      console.log("[图片] 下载失败, 保留原链接");
+      console.log("[图片] 下载失败, 保留 canonical 链接");
+      rewrite.set(url, decision.cacheUrl);
       continue;
     }
     const name = hash + "." + res.ext;

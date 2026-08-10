@@ -41,7 +41,10 @@ export function writePostPage(
 // 删文章页 + 其图片文件夹内文件 (不存在则忽略). 空目录残留无害 (git 不跟踪空目录).
 export function deletePostPage(fs: FileStore, nodeId: string, postDir: string): void {
   fs.remove(postUrl(nodeId, postDir));
-  const dir = postImgDir(nodeId, postDir);
+  deleteImageDir(fs, postImgDir(nodeId, postDir));
+}
+
+export function deleteImageDir(fs: FileStore, dir: string): void {
   for (const name of fs.list(dir)) fs.remove(dir + "/" + name);
 }
 

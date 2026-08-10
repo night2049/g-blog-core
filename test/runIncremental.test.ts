@@ -113,6 +113,7 @@ describe("移除(删除或关闭)", () => {
   test("删除事件: 移除独立页", async () => {
     const fs = memFileStore({
       "about.html": "old",
+      "I_p/private.webp": "private",
       "pages.json": JSON.stringify([{ nodeId: "I_p", url: "about.html", title: "关于" }]),
     });
     await run(
@@ -121,6 +122,7 @@ describe("移除(删除或关闭)", () => {
       "deleted",
     );
     expect("about.html" in fs.dump()).toBe(false);
+    expect("I_p/private.webp" in fs.dump()).toBe(false);
     expect(JSON.parse(fs.dump()["pages.json"]!).length).toBe(0);
   });
 });
@@ -213,10 +215,12 @@ describe("独立页流程", () => {
   test("取消 published: 删文件 + pages.json 移除", async () => {
     const fs = memFileStore({
       "about.html": "old",
+      "I_p/private.webp": "private",
       "pages.json": JSON.stringify([{ nodeId: "I_p", url: "about.html", title: "关于" }]),
     });
     await run(pageIssue({ labels: [{ name: "page" }] }), fs);
     expect("about.html" in fs.dump()).toBe(false);
+    expect("I_p/private.webp" in fs.dump()).toBe(false);
     expect(JSON.parse(fs.dump()["pages.json"]!).length).toBe(0);
   });
 });
@@ -238,6 +242,7 @@ describe("跨类型迁移", () => {
   test("独立页去掉 page label: 反向迁移到文章", async () => {
     const fs = memFileStore({
       "about.html": "old page",
+      "I_p/private.webp": "private",
       "pages.json": JSON.stringify([{ nodeId: "I_p", url: "about.html", title: "关于" }]),
     });
     await run(
@@ -246,6 +251,7 @@ describe("跨类型迁移", () => {
     );
     const d = fs.dump();
     expect("about.html" in d).toBe(false);
+    expect("I_p/private.webp" in d).toBe(false);
     expect(JSON.parse(d["pages.json"]!).length).toBe(0);
     expect(d["post/I_p.html"]).toContain("变文章");
     expect(JSON.parse(d["data/year/2026.json"]!)[0].url).toBe("post/I_p.html");

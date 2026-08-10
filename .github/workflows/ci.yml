@@ -64,7 +64,7 @@ jobs:
           mkdir -p site/data
           git -C site init --quiet
           printf '[]' > site/data/years.json
-          printf '{"coreVersion":"1.0.1"}' > site/data/gblog-build.json
+          printf '{"coreVersion":"0.0.0"}' > site/data/gblog-build.json
 
       - name: Reject empty full input
         id: empty-full
