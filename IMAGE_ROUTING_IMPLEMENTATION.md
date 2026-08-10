@@ -369,7 +369,7 @@ night2049/gblog-demo-pages-20260810-003131-d6cc29
 创建无标签测试 Issue，标题：
 
 ```text
-[core-v1.0.0-acceptance] public attachment source
+[core-v1.0.5-acceptance] public attachment source
 ```
 
 拖入一张图片。保存其 canonical URL：
@@ -391,7 +391,7 @@ night2049/gblog-demo-content-20260810-003131-d6cc29
 标题：
 
 ```text
-[core-v1.0.0-acceptance] private public third-party routing
+[core-v1.0.5-acceptance] private public third-party routing
 ```
 
 正文：
@@ -449,11 +449,11 @@ CONTENT_PAT=<gh auth token>
 
 ## 9. 发布
 
-最终交付版本按要求统一为 `v1.0.0`。
+最终交付版本按要求统一为 `v1.0.5`。
 
 发布前：
 
-1. `package.json.version`改为 `1.0.0`。
+1. `package.json.version`改为 `1.0.5`。
 2. 更新所有测试中硬编码的 Core version。
 3. 本地门禁成功。
 4. GitHub CI成功。
@@ -462,14 +462,14 @@ CONTENT_PAT=<gh auth token>
 
 发布顺序：
 
-1. 以已验收 commit创建 immutable `v1.0.0` Release。
-2. 验证 `v1.0.0`指向该 commit。
+1. 以已验收 commit创建 immutable `v1.0.5` Release。
+2. 验证 `v1.0.5`指向该 commit。
 3. 将移动兼容 tag `v1`指向同一 commit。
-4. 验证 `v1`与 `v1.0.0` SHA完全相同。
+4. 验证 `v1`与 `v1.0.5` SHA完全相同。
 5. 发布后 smoke test和 CDP验收全部通过，再移除 `v1.0.1`、`v1.0.2` Release及 tags。
-6. 验证最终仅保留固定版本 `v1.0.0`和浮动 tag `v1`。
+6. 验证最终仅保留固定版本 `v1.0.5`和浮动 tag `v1`。
 
-不得复用、移动、覆盖 `v1.0.0`。
+不得复用、移动、覆盖 `v1.0.5`。
 
 ## 10. 发布后真实 smoke test
 
@@ -481,7 +481,7 @@ gh issue edit <PRIVATE_ISSUE_NUMBER> \
   --add-label published
 ```
 
-该操作触发内容仓现有 workflow；首次使用 `v1.0.0`时因 Core version变化应执行 full build。
+该操作触发内容仓现有 workflow；首次使用 `v1.0.5`时因 Core version变化应执行 full build。
 
 监控：
 
@@ -554,11 +554,11 @@ gh issue close <PUBLIC_ISSUE_NUMBER> \
 - 第7节自动化测试和 CI全绿。
 - 两个指定仓只通过 Issue完成第8节测试数据准备。
 - 候选 commit使用真实 public/private附件和 W3C图片完成本地验收。
-- immutable `v1.0.0` Release已发布。
-- `v1`与 `v1.0.0`指向同一已验收 commit。
+- immutable `v1.0.5` Release已发布。
+- `v1`与 `v1.0.5`指向同一已验收 commit。
 - `v1.0.1`、`v1.0.2` Release及 tags已移除。
 - private内容仓发布后 smoke workflow成功。
 - Pages线上 HTML、资源、清理行为全部通过。
 - `chrome-devtools-mcp`已实际访问 demo Pages文章 URL，并通过第10节全部 CDP检查；静态检查不得替代。
 - 没有手工修改两个测试仓文件、workflow、设置或 Secrets。
-- 保存以下证据：Core CI URL、两个测试 Issue URL、内容仓 workflow run URL、Pages commit SHA、线上文章 URL、CDP整页截图、CDP DOM/Network/Console结果、`v1`和`v1.0.0` SHA。
+- 保存以下证据：Core CI URL、两个测试 Issue URL、内容仓 workflow run URL、Pages commit SHA、线上文章 URL、CDP整页截图、CDP DOM/Network/Console结果、`v1`和`v1.0.5` SHA。
