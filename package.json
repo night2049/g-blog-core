@@ -1,6 +1,6 @@
 {
   "name": "g-blog-core",
-  "version": "1.0.0",
+  "version": "1.0.5",
   "module": "scripts/build.ts",
   "type": "module",
   "scripts": {
