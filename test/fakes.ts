@@ -8,6 +8,7 @@ import type {
   FileStore,
   GitHubApi,
   ImageDownloader,
+  RemoteImageDownloader,
   Markdown,
   RawIssue,
   TemplateProvider,
@@ -68,8 +69,11 @@ return { listIssues: async () => issues, getIssueByNumber: async (_repo, num) =>
 }
 
 // 假图片下载器: 按 url -> {bytes, ext} 映射返回; 未命中返回 null.
-export function fakeImageDownloader(map: Record<string, { bytes: Uint8Array; ext: string }>): ImageDownloader {
-return { download: async (url) => map[url] ?? null };
+export function fakeImageDownloader(map: Record<string, { bytes: Uint8Array; ext: string }>): RemoteImageDownloader {
+return {
+resolve: (url) => ({ kind: "download", url, cacheUrl: url }),
+download: async (url) => map[url] ?? null,
+};
 }
 
 // 假模板提供者: 按名返回模板字符串; 未命中返回空串.

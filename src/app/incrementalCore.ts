@@ -10,6 +10,7 @@ import type {
   Highlighter,
   ImageDownloader,
   ImageSource,
+  RemoteImageDownloader,
   Markdown,
   PageDoc,
   PageManifest,
@@ -34,7 +35,7 @@ interface IncrementalCoreBaseDeps {
   manifest: ThemeManifest;
   chrome: ChromeVars;
   highlighter?: Highlighter;
-  images?: ImageDownloader; // 远程图下载器
+  images?: RemoteImageDownloader; // 远程图下载器
   postDir: string;
   postPrefix: string;
 }
@@ -66,7 +67,12 @@ export async function applyIncrementalIssue(
   const imageSource: ImageSource =
     deps.sourceKind === "local-markdown"
       ? { kind: "local-markdown" }
-      : { kind: "github-issue", repo: deps.repo, issueNumber: issue.number };
+      : {
+          kind: "github-issue",
+          repo: deps.repo,
+          issueNumber: issue.number,
+          bodyHtml: issue.body_html,
+        };
   let changed = false;
   // 旧文章状态: 按 nodeId 在年份分片定位.
   const oldEntry = locateEntry(fs, issue.node_id, postDir)?.entry ?? null;

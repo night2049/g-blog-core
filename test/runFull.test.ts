@@ -159,8 +159,13 @@ test("全量前清空站点: 清除旧版孤儿产物, 保留白名单", async (
   expect(d["post/I_1.html"]).toBeTruthy();
 });
 
-import type { ImageDownloader, ImageSource, LocalPost } from "../src/domain/types.ts";
-import { hashLocalImage } from "../src/domain/imageService.ts";
+import type {
+  ImageDownloader,
+  ImageSource,
+  LocalPost,
+  RemoteImageDownloader,
+} from "../src/domain/types.ts";
+import { hashLocalImage, hashUrl } from "../src/domain/imageService.ts";
 
 test("双源合并: Issues + 本地 md (文章/独立页/本地相对图)", async () => {
   const issues = [
@@ -238,7 +243,8 @@ test("双源合并: Issues + 本地 md (文章/独立页/本地相对图)", asyn
 
 test("全量: GitHub issue 远程图透传 github-issue 来源", async () => {
   const seen: { url: string; source?: ImageSource }[] = [];
-  const images: ImageDownloader = {
+  const images: RemoteImageDownloader = {
+    resolve: (url) => ({ kind: "download", url, cacheUrl: url }),
     download: async (url, source) => {
       seen.push({ url, source });
       return null;
@@ -252,6 +258,7 @@ test("全量: GitHub issue 远程图透传 github-issue 来源", async () => {
         number: 42,
         labels: [{ name: "published" }],
         body: '<!-- meta\ndate: 2026-04-01\n-->\n<img src="https://img.example/a.png">',
+        body_html: '<p><img src="https://private.example/a.png"></p>',
       }),
     ]),
     fs: memFileStore(),
@@ -269,14 +276,78 @@ test("全量: GitHub issue 远程图透传 github-issue 来源", async () => {
   expect(seen).toEqual([
     {
       url: "https://img.example/a.png",
-      source: { kind: "github-issue", repo: "owner/repo", issueNumber: 42 },
+      source: {
+        kind: "github-issue",
+        repo: "owner/repo",
+        issueNumber: 42,
+        bodyHtml: '<p><img src="https://private.example/a.png"></p>',
+      },
     },
   ]);
 });
 
+test("全量: 回收旧 public/第三方图片，保留仍引用的 private 缓存", async () => {
+  const publicUrl =
+    "https://github.com/user-attachments/assets/11111111-1111-4111-8111-111111111111";
+  const privateUrl =
+    "https://github.com/user-attachments/assets/22222222-2222-4222-8222-222222222222";
+  const thirdPartyUrl = "https://www.w3.org/Icons/w3c_home.png";
+  const cfg = fixtureConfig();
+  const dir = "post/I_routes";
+  const privateName = `${hashUrl(privateUrl, cfg.content.webp)}.png`;
+  const publicName = `${hashUrl(publicUrl, cfg.content.webp)}.png`;
+  const thirdPartyName = `${hashUrl(thirdPartyUrl, cfg.content.webp)}.png`;
+  const fs = memFileStore();
+  fs.writeBytes(`${dir}/${privateName}`, new Uint8Array([1]));
+  fs.writeBytes(`${dir}/${publicName}`, new Uint8Array([2]));
+  fs.writeBytes(`${dir}/${thirdPartyName}`, new Uint8Array([3]));
+  const images: RemoteImageDownloader = {
+    resolve: (url) =>
+      url === privateUrl
+        ? { kind: "download", url, cacheUrl: url }
+        : { kind: "passthrough" },
+    download: async () => {
+      throw new Error("private 缓存命中时不应下载");
+    },
+  };
+
+  await runFull({
+    api: fakeGitHubApi([
+      makeIssue({
+        node_id: "I_routes",
+        number: 42,
+        labels: [{ name: "published" }],
+        body:
+          `<!-- meta\ndate: 2026-04-01\n-->` +
+          `<img src="${privateUrl}">` +
+          `<img src="${publicUrl}">` +
+          `<img src="${thirdPartyUrl}">`,
+      }),
+    ]),
+    fs,
+    md: fakeMarkdown(),
+    cfg,
+    repo: "owner/repo",
+    templates,
+    manifest,
+    chrome,
+    assetsDir: "assets",
+    feedRenderer: fakeFeedRenderer(),
+    images,
+  });
+
+  expect(fs.dumpBytes()[`${dir}/${privateName}`]).toEqual(new Uint8Array([1]));
+  expect(fs.dumpBytes()[`${dir}/${publicName}`]).toBeUndefined();
+  expect(fs.dumpBytes()[`${dir}/${thirdPartyName}`]).toBeUndefined();
+  expect(fs.dump()["post/I_routes.html"]).toContain(`I_routes/${privateName}`);
+  expect(fs.dump()["post/I_routes.html"]).toContain(publicUrl);
+  expect(fs.dump()["post/I_routes.html"]).toContain(thirdPartyUrl);
+});
+
 test("全量: 本地 Markdown 远程图透传 local-markdown 来源", async () => {
   const seen: { url: string; source?: ImageSource }[] = [];
-  const images: ImageDownloader = {
+  const images: RemoteImageDownloader = {
+    resolve: (url) => ({ kind: "download", url, cacheUrl: url }),
     download: async (url, source) => {
       seen.push({ url, source });
       return null;

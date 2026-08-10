@@ -72,6 +72,43 @@ test("listIssues 分页合并两页", async () => {
     labels: "published",
   });
   expect(r.length).toBe(101);
+  expect(call).toBe(2);
+});
+
+test("includeBodyHtml 使用 full+json 并映射 body_html；public 保持默认 media type", async () => {
+  const accepts: string[] = [];
+  const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = init?.headers as Record<string, string>;
+    accepts.push(headers.Accept!);
+    return jsonRes([
+      {
+        node_id: "I_html",
+        number: 3,
+        title: "t",
+        body: "raw",
+        body_html: '<p><img src="https://x/a.png"></p>',
+        state: "open",
+        labels: [],
+        created_at: "c",
+        updated_at: "u",
+      },
+    ]);
+  }) as typeof fetch;
+
+  const privateIssues = await createGitHubApi("token", fakeFetch, true).listIssues(
+    "owner/repo",
+    { state: "open", labels: "published" },
+  );
+  const publicIssues = await createGitHubApi("token", fakeFetch).listIssues("owner/repo", {
+    state: "open",
+    labels: "published",
+  });
+  expect(privateIssues[0]!.body_html).toContain("<img");
+  expect(publicIssues[0]!.body_html).toContain("<img");
+  expect(accepts).toEqual([
+    "application/vnd.github.full+json",
+    "application/vnd.github+json",
+  ]);
 });
 
 test("listIssues 非数组响应抛错", async () => {

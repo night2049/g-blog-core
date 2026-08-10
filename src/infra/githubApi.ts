@@ -5,10 +5,13 @@ import { mapIssue } from "./eventPayload.ts";
 export function createGitHubApi(
   token: string,
   fetchImpl: typeof fetch = fetch,
+  includeBodyHtml = false,
 ): GitHubApi {
   const headers = {
     Authorization: "Bearer " + token,
-    Accept: "application/vnd.github+json",
+    Accept: includeBodyHtml
+      ? "application/vnd.github.full+json"
+      : "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",
     "User-Agent": "gblog-builder",
   };

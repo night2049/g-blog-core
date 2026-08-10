@@ -2,11 +2,19 @@
 //   基础层 finalizeContent = highlight + 图片本地化 + enhanceImages, 文章与独立页共用;
 //   富化层 enrichPostContent = 标题锚点 + deriveCardMeta, 文章专属 (独立页无目录/卡片, 不富化).
 // TOC 改客户端 tocbot 从 DOM 构建, 不在此层生成.
-import type { FileStore, Highlighter, ImageDownloader, ImageSource } from "./types.ts";
+import type {
+  FileStore,
+  Highlighter,
+  ImageDownloader,
+  ImageSource,
+  RemoteImageDecision,
+  RemoteImageDownloader,
+} from "./types.ts";
 import {
   processImages,
   processLocalImages,
   enhanceImages,
+  extractImageUrls,
   type ImageDim,
   type WebpHashConfig,
 } from "./imageService.ts";
@@ -20,7 +28,7 @@ import {
 
 export interface FinalizeDeps {
   highlighter?: Highlighter;
-  images?: ImageDownloader; // 远程图下载器
+  images?: RemoteImageDownloader; // 远程图下载器
   localImages?: ImageDownloader; // 本地相对图 reader (issue 文章不传 -> 该段 no-op)
   fs: FileStore;
   imgDir: string; // 图片落盘目录 (post/<nodeId> 或独立页 <nodeId>)
@@ -40,7 +48,16 @@ export async function finalizeContent(
 ): Promise<{ html: string; assets: string[] }> {
   let out = html;
   if (deps.highlighter) out = deps.highlighter.highlight(out);
-  out = sanitizeContentHtml(out);
+  const remoteDecisions = new Map<string, RemoteImageDecision>();
+  const allowedSensitiveImages = new Set<string>();
+  if (deps.images) {
+    for (const url of extractImageUrls(out)) {
+      const decision = deps.images.resolve(url, deps.imageSource);
+      remoteDecisions.set(url, decision);
+      if (decision.kind === "download") allowedSensitiveImages.add(url);
+    }
+  }
+  out = sanitizeContentHtml(out, allowedSensitiveImages);
   let dims: Record<string, ImageDim> = {};
   const assets: string[] = []; // 本次引用的图片落盘路径 (含判存命中复用), 供孤儿回收求"在用集"
   // 本地相对图先行 (issue 文章不传 localImages -> 跳过).
@@ -63,6 +80,8 @@ export async function finalizeContent(
       imgDir: deps.imgDir,
       relPrefix: deps.relPrefix,
       imageSource: deps.imageSource,
+      webp: deps.webp,
+      decisions: remoteDecisions,
     });
     out = r.html;
     dims = { ...dims, ...r.dims };

@@ -9,7 +9,7 @@ import {
   enhanceImages,
 } from "../src/domain/imageService.ts";
 import { memFileStore } from "./fakes.ts";
-import type { ImageDownloader } from "../src/domain/types.ts";
+import type { ImageDownloader, RemoteImageDownloader } from "../src/domain/types.ts";
 
 describe("extractImageUrls", () => {
   test("提取远程 img, 去重, 跳过相对路径", () => {
@@ -23,14 +23,20 @@ describe("hashUrl", () => {
     expect(hashUrl("https://x/a")).toBe(hashUrl("https://x/a"));
     expect(hashUrl("https://x/a")).not.toBe(hashUrl("https://x/b"));
   });
+  test("WebP 参数进入远程缓存键", () => {
+    expect(hashUrl("https://x/a", { enabled: true, quality: 80 })).not.toBe(
+      hashUrl("https://x/a", { enabled: true, quality: 90 }),
+    );
+  });
 });
 
 // 计数下载器: 记录 download 调用次数, 验证判存跳过.
 function countingDownloader(
   map: Record<string, { bytes: Uint8Array; ext: string }>,
-): ImageDownloader & { calls: number } {
+): RemoteImageDownloader & { calls: number } {
   const d = {
     calls: 0,
+    resolve: (url: string) => ({ kind: "download" as const, url, cacheUrl: url }),
     download: async (url: string) => {
       d.calls++;
       return map[url] ?? null;
@@ -112,6 +118,29 @@ describe("processImages (分文件夹 + 判存跳过)", () => {
     expect("images.json" in fs.dump()).toBe(false);
   });
 
+  test("passthrough 优先于旧缓存，不改写、不下载、不计 assets", async () => {
+    const fs = memFileStore();
+    const u = "https://github.com/user-attachments/assets/d3455b90-f94f-4013-a00a-ebaff090635e";
+    fs.writeBytes(`${imgDir}/${hashUrl(u)}.png`, b1);
+    let downloads = 0;
+    const dl: RemoteImageDownloader = {
+      resolve: () => ({ kind: "passthrough" }),
+      download: async () => {
+        downloads++;
+        return null;
+      },
+    };
+    const r = await processImages(`<img src="${u}">`, {
+      downloader: dl,
+      fs,
+      imgDir,
+      relPrefix,
+    });
+    expect(r.html).toContain(`src="${u}"`);
+    expect(r.assets).toEqual([]);
+    expect(downloads).toBe(0);
+  });
+
   test("只改真实 img src, 不改 a href 或正文文本中的同 URL", async () => {
     const fs = memFileStore();
     const u = "https://x/a.png";
@@ -140,7 +169,8 @@ describe("processImages 尺寸汇出 (dims)", () => {
     const uc = "https://x/c.png"; // 判存命中 (预置文件)
     const nameC = `${hashUrl(uc)}.png`;
     fs.writeBytes(`${imgDir}/${nameC}`, b1);
-    const dl: ImageDownloader = {
+    const dl: RemoteImageDownloader = {
+      resolve: (url) => ({ kind: "download", url, cacheUrl: url }),
       download: async (url: string) =>
         url === ua ? { bytes: b1, ext: "png", width: 120, height: 80 } : null,
     };
@@ -157,7 +187,8 @@ describe("processImages 尺寸汇出 (dims)", () => {
   test("downloader 未带尺寸 -> dims 为空 (仍正常改写/落盘)", async () => {
     const fs = memFileStore();
     const u = "https://x/a.png";
-    const dl: ImageDownloader = {
+    const dl: RemoteImageDownloader = {
+      resolve: (url) => ({ kind: "download", url, cacheUrl: url }),
       download: async () => ({ bytes: b1, ext: "png" }),
     };
     const r = await processImages(`<img src="${u}">`, { downloader: dl, fs, imgDir, relPrefix });
@@ -240,9 +271,10 @@ function fakeLocalReader(
       sourceExt?: string;
     }
   >,
-): ImageDownloader & { calls: number } {
+): RemoteImageDownloader & { calls: number } {
   const r = {
     calls: 0,
+    resolve: (url: string) => ({ kind: "download" as const, url, cacheUrl: url }),
     download: async (relSrc: string) => {
       r.calls++;
       const hit = map[relSrc];

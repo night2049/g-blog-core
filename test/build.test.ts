@@ -95,7 +95,7 @@ test("树外 fixture 使用 Core 依赖、runtime fallback 和主题 override �
       ".bg-fuchsia-950",
     );
     expect(JSON.parse(readFileSync(join(roots.siteRoot, "data", "gblog-build.json"), "utf8"))).toEqual({
-      coreVersion: "1.0.1",
+      coreVersion: "1.0.2",
     });
     expect(existsSync(join(coreRoot, ".build"))).toBe(hadCoreBuildDir);
     expect(existsSync(join(roots.workspaceRoot, ".build"))).toBe(false);
@@ -249,7 +249,7 @@ test("非法 metadata 目录按 full 恢复", async () => {
     mkdirSync(join(roots.siteRoot, "data", "gblog-build.json"), { recursive: true });
     await buildSite({ ...roots, coreRoot, forceFull: false, fixture: true });
     expect(JSON.parse(readFileSync(join(roots.siteRoot, "data", "gblog-build.json"), "utf8"))).toEqual({
-      coreVersion: "1.0.1",
+      coreVersion: "1.0.2",
     });
   } finally {
     rmSync(roots.root, { recursive: true, force: true });

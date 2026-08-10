@@ -19,6 +19,7 @@ test("读取事件 issue 并映射字段", () => {
       number: 7,
       title: "t",
       body: "b",
+      body_html: '<p><img src="https://x/a.png"></p>',
       state: "open",
       labels: [{ name: "published" }],
       created_at: "2026-01-01T00:00:00Z",
@@ -28,6 +29,7 @@ test("读取事件 issue 并映射字段", () => {
   const ev = createEventSource(p);
   expect(ev.readIssue().node_id).toBe("I_e1");
   expect(ev.readIssue().state).toBe("open");
+  expect(ev.readIssue().body_html).toContain("<img");
   expect(ev.readAction()).toBe("opened");
 });
 
@@ -49,6 +51,7 @@ test("mapIssue 容错: 字符串标签与缺省 body", () => {
   expect(i.state).toBe("closed");
   expect(i.labels[0]!.name).toBe("a");
   expect(i.body).toBeNull();
+  expect(i.body_html).toBeUndefined();
 });
 
 test("mapIssue 过滤非法 label, 不生成 name=undefined", () => {

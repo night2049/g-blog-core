@@ -172,14 +172,39 @@ describe("readEventPayload", () => {
   }
 
   test("解析 issue payload 与非 issue payload", () => {
-    const issueFile = writeEvent(JSON.stringify({ issue: { number: 1 } }));
-    const pushFile = writeEvent(JSON.stringify({ ref: "refs/heads/main" }));
+    const issueFile = writeEvent(
+      JSON.stringify({ issue: { number: 1 }, repository: { private: true } }),
+    );
+    const pushFile = writeEvent(
+      JSON.stringify({ ref: "refs/heads/main", repository: { private: false } }),
+    );
     try {
-      expect(readEventPayload(issueFile)).toEqual({ ok: true, hasIssuePayload: true });
-      expect(readEventPayload(pushFile)).toEqual({ ok: true, hasIssuePayload: false });
+      expect(readEventPayload(issueFile)).toEqual({
+        ok: true,
+        hasIssuePayload: true,
+        repositoryPrivate: true,
+      });
+      expect(readEventPayload(pushFile)).toEqual({
+        ok: true,
+        hasIssuePayload: false,
+        repositoryPrivate: false,
+      });
     } finally {
       rmSync(dirname(issueFile), { recursive: true, force: true });
       rmSync(dirname(pushFile), { recursive: true, force: true });
+    }
+  });
+
+  test("repository.private 缺失按 unknown 返回", () => {
+    const file = writeEvent(JSON.stringify({ issue: { number: 1 } }));
+    try {
+      expect(readEventPayload(file)).toEqual({
+        ok: true,
+        hasIssuePayload: true,
+        repositoryPrivate: null,
+      });
+    } finally {
+      rmSync(dirname(file), { recursive: true, force: true });
     }
   });
 

@@ -5,6 +5,7 @@ export interface RawIssue {
   number: number;
   title: string;
   body: string | null;
+  body_html?: string | null;
   state: "open" | "closed";
   labels: { name: string }[];
   created_at: string;
@@ -275,8 +276,17 @@ export interface DownloadedImage {
 }
 
 export type ImageSource =
-  | { kind: "github-issue"; repo: string; issueNumber: number }
+  | {
+      kind: "github-issue";
+      repo: string;
+      issueNumber: number;
+      bodyHtml?: string | null;
+    }
   | { kind: "local-markdown" };
+
+export type RemoteImageDecision =
+  | { kind: "passthrough" }
+  | { kind: "download"; url: string; cacheUrl: string };
 
 export interface VerifiedAttachmentRule {
   host: string;
@@ -333,6 +343,10 @@ export interface ImageAuthPolicy {
 
 export interface ImageDownloader {
 download(url: string, source?: ImageSource): Promise<DownloadedImage | null>;
+}
+
+export interface RemoteImageDownloader extends ImageDownloader {
+  resolve(url: string, source?: ImageSource): RemoteImageDecision;
 }
 
 // 端口: 模板提供者. 按名取模板字符串, 解耦模板来源 (文件系统/内存/远程), 便于替换模板.

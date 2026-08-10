@@ -1,4 +1,5 @@
 import sanitizeHtml from "sanitize-html";
+import { parseFragment } from "parse5";
 
 const ALLOWED_TAGS = [
   "a",
@@ -139,10 +140,44 @@ function assertNoSensitiveRemoteUrl(value: string): void {
     throw new Error("正文包含可能泄露凭据的远程 URL");
 }
 
-function assertNoSensitiveRemoteUrls(html: string): void {
-  for (const match of html.replaceAll("&amp;", "&").matchAll(/https?:\/\/[^\s<>"']+/gi)) {
-    assertNoSensitiveRemoteUrl(match[0]);
+type HtmlNode = {
+  tagName?: string;
+  attrs?: { name: string; value: string }[];
+  childNodes?: HtmlNode[];
+  nodeName?: string;
+  value?: string;
+};
+
+function normalizeUrl(value: string): string {
+  try {
+    return new URL(value.replaceAll("&amp;", "&")).toString();
+  } catch {
+    return value;
   }
+}
+
+function assertNoSensitiveRemoteUrls(
+  html: string,
+  allowedSensitiveImages: ReadonlySet<string>,
+): void {
+  const allowed = new Set([...allowedSensitiveImages].map(normalizeUrl));
+  const visit = (node: HtmlNode): void => {
+    for (const attr of node.attrs ?? []) {
+      if (
+        node.tagName?.toLowerCase() === "img" &&
+        attr.name.toLowerCase() === "src" &&
+        allowed.has(normalizeUrl(attr.value))
+      )
+        continue;
+      assertNoSensitiveRemoteUrl(attr.value);
+    }
+    if (node.nodeName === "#text" && node.value) {
+      for (const match of node.value.matchAll(/https?:\/\/[^\s<>"']+/gi))
+        assertNoSensitiveRemoteUrl(match[0]);
+    }
+    for (const child of node.childNodes ?? []) visit(child);
+  };
+  visit(parseFragment(html) as HtmlNode);
 }
 
 function isSafeStyleValue(value: string): boolean {
@@ -176,7 +211,10 @@ function sanitizeKatexStyle(
   return kept.length ? kept.join(";") : undefined;
 }
 
-export function sanitizeContentHtml(html: string): string {
+export function sanitizeContentHtml(
+  html: string,
+  allowedSensitiveImages: ReadonlySet<string> = new Set(),
+): string {
   const sanitized = sanitizeHtml(html, {
     allowedTags: ALLOWED_TAGS,
     allowedAttributes: {
@@ -225,7 +263,7 @@ export function sanitizeContentHtml(html: string): string {
     },
     nonTextTags: ["script", "style", "textarea", "option", "xmp", "noscript"],
   });
-  assertNoSensitiveRemoteUrls(sanitized);
+  assertNoSensitiveRemoteUrls(sanitized, allowedSensitiveImages);
   return sanitized;
 }
 

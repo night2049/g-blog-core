@@ -313,11 +313,107 @@ test("发布含远程图: GitHub issue 来源语义传给图片下载器", async
     chrome,
     feedRenderer: fakeFeedRenderer(),
     images: {
+      resolve: (url) => ({ kind: "download", url, cacheUrl: url }),
       download: async (_url, source) => {
         if (source) seen.push(source);
         return { bytes: new Uint8Array([1]), ext: "png" };
       },
     },
   });
-  expect(seen).toEqual([{ kind: "github-issue", repo: "owner/repo", issueNumber: 42 }]);
+  expect(seen).toEqual([
+    {
+      kind: "github-issue",
+      repo: "owner/repo",
+      issueNumber: 42,
+      bodyHtml: undefined,
+    },
+  ]);
+});
+
+test("private published 增量只取一次最新 Issue，并把 body_html 传给图片路由", async () => {
+  const eventIssue = makeIssue({
+    number: 77,
+    node_id: "I_private",
+    body: '<img src="https://github.com/user-attachments/assets/d3455b90-f94f-4013-a00a-ebaff090635e">',
+  });
+  const latest = {
+    ...eventIssue,
+    body_html:
+      '<p><img src="https://private-user-images.githubusercontent.com/1/2-d3455b90-f94f-4013-a00a-ebaff090635e.png?jwt=x"></p>',
+  };
+  let gets = 0;
+  const seen: ImageSource[] = [];
+  await runIncremental({
+    events: fakeEventSource(eventIssue, "edited"),
+    fs: memFileStore(),
+    md,
+    cfg,
+    repo: "owner/repo",
+    templates,
+    manifest,
+    chrome,
+    feedRenderer: fakeFeedRenderer(),
+    repositoryPrivate: true,
+    api: {
+      listIssues: async () => [],
+      getIssueByNumber: async () => {
+        gets++;
+        return latest;
+      },
+    },
+    images: {
+      resolve: (_url, source) => {
+        if (source) seen.push(source);
+        return { kind: "passthrough" };
+      },
+      download: async () => null,
+    },
+  });
+  expect(gets).toBe(1);
+  expect(seen[0]).toEqual({
+    kind: "github-issue",
+    repo: "owner/repo",
+    issueNumber: 77,
+    bodyHtml: latest.body_html,
+  });
+});
+
+test("public、draft、closed、deleted 增量不获取 body_html", async () => {
+  const cases = [
+    { issue: makeIssue({ node_id: "I_public" }), action: "edited", private: false },
+    {
+      issue: makeIssue({ node_id: "I_draft", labels: [] }),
+      action: "edited",
+      private: true,
+    },
+    {
+      issue: makeIssue({ node_id: "I_closed", state: "closed" }),
+      action: "closed",
+      private: true,
+    },
+    { issue: makeIssue({ node_id: "I_deleted" }), action: "deleted", private: true },
+  ];
+  for (const item of cases) {
+    let gets = 0;
+    await runIncremental({
+      events: fakeEventSource(item.issue, item.action),
+      fs: memFileStore(),
+      md,
+      cfg,
+      repo: "owner/repo",
+      templates,
+      manifest,
+      chrome,
+      feedRenderer: fakeFeedRenderer(),
+      repositoryPrivate: item.private,
+      api: {
+        listIssues: async () => [],
+        getIssueByNumber: async () => {
+          gets++;
+          return item.issue;
+        },
+      },
+    });
+    expect(gets).toBe(0);
+  }
 });

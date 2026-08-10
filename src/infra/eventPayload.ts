@@ -54,11 +54,14 @@ function mapLabels(labels: unknown): { name: string }[] {
 export function mapIssue(issue: unknown): RawIssue {
   const raw = asRecord(issue, "GitHub issue");
   const body = raw.body;
+  const bodyHtml = raw.body_html;
   return {
     node_id: requireString(raw, "node_id"),
     number: requireNumber(raw, "number"),
     title: typeof raw.title === "string" ? raw.title : "",
     body: typeof body === "string" || body === null ? body : null,
+    body_html:
+      typeof bodyHtml === "string" || bodyHtml === null ? bodyHtml : undefined,
     state: raw.state === "closed" ? "closed" : "open",
     labels: mapLabels(raw.labels),
     created_at: requireString(raw, "created_at"),

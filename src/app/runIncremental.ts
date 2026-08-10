@@ -7,14 +7,16 @@ import type {
   EventSource,
   FeedRenderer,
   FileStore,
+  GitHubApi,
   Highlighter,
-  ImageDownloader,
+  RemoteImageDownloader,
   Markdown,
   TemplateProvider,
   ThemeManifest,
 } from "../domain/types.ts";
 import { postDirDepth, rootPrefixFor } from "../domain/config.ts";
 import { getEventIssue } from "../domain/issueService.ts";
+import { isPublished } from "../domain/postService.ts";
 import { loadPages, savePages } from "../domain/manifestService.ts";
 import { loadLatestEntries } from "../domain/shardService.ts";
 import { generateFeeds } from "../domain/feedService.ts";
@@ -30,15 +32,25 @@ export interface IncrementalDeps {
   manifest: ThemeManifest; // 主题清单
   chrome: ChromeVars; // 构建期派生的外壳片段
   feedRenderer: FeedRenderer;
-  images?: ImageDownloader;
+  images?: RemoteImageDownloader;
   highlighter?: Highlighter;
+  api?: GitHubApi;
+  repositoryPrivate?: boolean | null;
 }
 
 export async function runIncremental(deps: IncrementalDeps): Promise<void> {
   const { events, fs, md, cfg, templates, manifest, chrome, feedRenderer, images, highlighter } =
     deps;
-  const issue = getEventIssue(events);
+  let issue = getEventIssue(events);
   const action = events.readAction();
+  if (
+    deps.repositoryPrivate !== false &&
+    deps.api &&
+    action !== "deleted" &&
+    issue.state === "open" &&
+    isPublished(issue, cfg.build.publishedLabel)
+  )
+    issue = await deps.api.getIssueByNumber(deps.repo, issue.number);
   const postDir = cfg.build.postDir;
   const core: IncrementalCoreDeps = {
     fs,

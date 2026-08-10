@@ -1,4 +1,4 @@
-// 远程图片下载适配器: fetch (可带 token), 从 content-type 或 URL 推断扩展名.
+// 远程图片下载适配器: 仅下载已验证的 private signed 附件，图片请求始终匿名.
 // WebP 转码 (可选): JPEG/PNG/BMP 单次解码 -> 同时编码 WebP + 拿输出尺寸; GIF/SVG 跳过原样保留.
 // 尺寸: 不转码时用 Bun.Image.metadata() 只读头取宽高 (消 CLS).
 import type {
@@ -7,10 +7,15 @@ import type {
   ImageAuthPolicy,
   ImageDownloader,
   ImageSource,
-  VerifiedAttachmentRule,
+  RemoteImageDecision,
+  RemoteImageDownloader,
 } from "../domain/types.ts";
-import * as parse5 from "parse5";
 import { safeResolve } from "./fileStore.ts";
+import {
+  buildPrivateAttachmentMap,
+  canonicalAttachmentUuid,
+  verifiedSignedAttachment,
+} from "./githubAttachmentRules.ts";
 
 const TYPE_EXT: Record<string, string> = {
   "image/jpeg": "jpg",
@@ -24,6 +29,8 @@ const TYPE_EXT: Record<string, string> = {
 
 // 可转 WebP 的源格式 (静态光栅图); GIF (可能动图, metadata 不暴露帧信息) 与 SVG (矢量) 不转.
 const TRANSCODABLE: ReadonlySet<string> = new Set(["jpg", "jpeg", "png", "bmp"]);
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const IMAGE_TIMEOUT_MS = 20_000;
 
 function extFromUrl(url: string): string | null {
   const m = (url.split("?")[0] ?? "").match(/\.([a-z0-9]{2,5})$/i);
@@ -37,32 +44,30 @@ export interface WebpOption {
 }
 
 interface ResolvedImageAuthPolicy {
-  token: string;
   contentRepo: string;
-  verifiedAttachmentRules: readonly VerifiedAttachmentRule[];
   githubAttachmentResolutionRules: readonly GitHubAttachmentResolutionRule[];
 }
 
 export function createImageDownloader(
-  token?: string,
+  // 保留既有函数签名；token 只用于 GitHub API，不得进入图片请求。
+  _token?: string,
   fetchImpl: typeof fetch = fetch,
   webp?: WebpOption,
   authPolicy?: ImageAuthPolicy,
-): ImageDownloader {
-  const policy = normalizeAuthPolicy(token, authPolicy);
-  const resolvedAttachmentCache = new Map<string, string | null>();
+): RemoteImageDownloader {
+  const policy = normalizeAuthPolicy(authPolicy);
+  const attachmentMaps = new Map<string, Map<string, string>>();
+  const resolve = (url: string, source?: ImageSource): RemoteImageDecision =>
+    resolveRemoteImage(url, source, policy, attachmentMaps);
   return {
+    resolve,
     async download(url, source) {
       try {
-        const res = await fetchAnonymousThenMaybeAuth(
-          url,
-          source,
-          fetchImpl,
-          policy,
-          resolvedAttachmentCache,
-        );
+        const decision = resolve(url, source);
+        if (decision.kind === "passthrough") return null;
+        const res = await fetchVerifiedSignedImage(decision.url, source, fetchImpl, policy);
         if (!res) return null;
-        return await responseToDownloadedImage(res, url, webp);
+        return await responseToDownloadedImage(res, webp);
       } catch {
         return null;
       }
@@ -70,219 +75,108 @@ export function createImageDownloader(
   };
 }
 
-function normalizeAuthPolicy(token?: string, policy?: ImageAuthPolicy): ResolvedImageAuthPolicy {
+function normalizeAuthPolicy(policy?: ImageAuthPolicy): ResolvedImageAuthPolicy {
   return {
-    token: policy?.token ?? token ?? "",
     contentRepo: policy?.contentRepo ?? "",
-    verifiedAttachmentRules: policy?.verifiedAttachmentRules ?? [],
     githubAttachmentResolutionRules: policy?.githubAttachmentResolutionRules ?? [],
   };
 }
 
-function shouldRetryWithAuth(
-  url: URL,
+function resolveRemoteImage(
+  rawUrl: string,
   source: ImageSource | undefined,
-  status: number,
   policy: ResolvedImageAuthPolicy,
-): boolean {
-  if (!policy.token) return false;
-  if (url.protocol !== "https:") return false;
-  if (source?.kind !== "github-issue") return false;
-  if (!policy.contentRepo || source.repo !== policy.contentRepo) return false;
-  const rules = policy.verifiedAttachmentRules ?? [];
-  return rules.some((rule) => ruleAllowsBearerRetry(rule, url, source.repo!, status));
-}
-
-function ruleAllowsBearerRetry(
-  rule: VerifiedAttachmentRule,
-  url: URL,
-  repo: string,
-  status: number,
-): boolean {
-  if (rule.authMode !== "bearer") return false;
-  if (rule.host !== url.host) return false;
-  if (rule.sourceRepo !== repo) return false;
-  if (status !== rule.evidence.anonymousStatus) return false;
-  if (!rule.evidence.authenticatedOk) return false;
+  attachmentMaps: Map<string, Map<string, string>>,
+): RemoteImageDecision {
   if (
-    typeof rule.evidence.bearerStatus !== "number" ||
-    rule.evidence.bearerStatus < 200 ||
-    rule.evidence.bearerStatus >= 300
+    source?.kind !== "github-issue" ||
+    !policy.contentRepo ||
+    source.repo !== policy.contentRepo
   )
-    return false;
-  rule.pathPattern.lastIndex = 0;
-  return rule.pathPattern.test(url.pathname);
-}
+    return { kind: "passthrough" };
 
-async function fetchAnonymousThenMaybeAuth(
-  rawUrl: string,
-  source: ImageSource | undefined,
-  fetchImpl: typeof fetch,
-  policy: ResolvedImageAuthPolicy,
-  resolvedAttachmentCache: Map<string, string | null>,
-): Promise<Response | null> {
-  const attachmentResolution = await resolveGitHubIssueAttachmentUrl(
-    rawUrl,
-    source,
-    fetchImpl,
-    policy,
-    resolvedAttachmentCache,
-  );
-  if (attachmentResolution.matched) {
-    if (!attachmentResolution.resolvedUrl) return null;
-    rawUrl = attachmentResolution.resolvedUrl;
+  for (const rule of policy.githubAttachmentResolutionRules) {
+    if (rule.sourceRepo !== source.repo) continue;
+    const signed = verifiedSignedAttachment(rawUrl, rule);
+    if (signed)
+      return {
+        kind: "download",
+        url: signed.url,
+        cacheUrl: "https://github.com/user-attachments/assets/" + signed.uuid,
+      };
   }
-  const resolvedUrl = rawUrl;
-  let current = new URL(resolvedUrl);
-  const seen = new Set<string>();
-  const authed = new Set<string>();
-  for (let hop = 0; hop <= 5; hop++) {
-    if (current.protocol !== "http:" && current.protocol !== "https:") return null;
-    const key = current.toString();
-    if (seen.has(key)) return null;
-    seen.add(key);
 
-    const anonymous = await fetchWithHeaders(fetchImpl, key);
-    if (anonymous.status >= 200 && anonymous.status < 300) return anonymous;
-
-    const anonymousRedirect = redirectTarget(anonymous, current);
-    if (anonymousRedirect) {
-      current = anonymousRedirect;
-      continue;
-    }
-
-    if (
-      policy.token &&
-      !authed.has(key) &&
-      shouldRetryWithAuth(current, source, anonymous.status, policy)
-    ) {
-      authed.add(key);
-      const authenticated = await fetchWithHeaders(fetchImpl, key, policy.token);
-      if (authenticated.status >= 200 && authenticated.status < 300) return authenticated;
-      const authenticatedRedirect = redirectTarget(authenticated, current);
-      if (authenticatedRedirect) {
-        current = authenticatedRedirect;
-        continue;
-      }
-    }
-
-    console.log("[图片] 下载 HTTP " + anonymous.status);
-    return null;
+  const mapKey = source.repo + "\n" + source.issueNumber + "\n" + (source.bodyHtml ?? "");
+  let attachments = attachmentMaps.get(mapKey);
+  if (!attachments) {
+    attachments = buildPrivateAttachmentMap(
+      source.bodyHtml,
+      source.repo,
+      policy.githubAttachmentResolutionRules,
+    );
+    attachmentMaps.set(mapKey, attachments);
   }
-  return null;
+  for (const rule of policy.githubAttachmentResolutionRules) {
+    if (rule.sourceRepo !== source.repo) continue;
+    const uuid = canonicalAttachmentUuid(rawUrl, rule);
+    const url = uuid ? attachments.get(uuid) : undefined;
+    if (uuid && url)
+      return {
+        kind: "download",
+        url,
+        cacheUrl: "https://github.com/user-attachments/assets/" + uuid,
+      };
+  }
+  return { kind: "passthrough" };
 }
 
-async function resolveGitHubIssueAttachmentUrl(
-  rawUrl: string,
-  source: ImageSource | undefined,
-  fetchImpl: typeof fetch,
-  policy: ResolvedImageAuthPolicy,
-  cache: Map<string, string | null>,
-): Promise<{ matched: false } | { matched: true; resolvedUrl: string | null }> {
-  const match = matchingGitHubAttachmentResolutionRule(rawUrl, source, policy);
-  if (!match || source?.kind !== "github-issue") return { matched: false };
-  const cacheKey = source.repo + "\n" + rawUrl;
-  if (cache.has(cacheKey)) return { matched: true, resolvedUrl: cache.get(cacheKey) ?? null };
-  const resolved = await resolveViaGitHubMarkdownApi(rawUrl, source.repo, match, fetchImpl, policy);
-  cache.set(cacheKey, resolved);
-  return { matched: true, resolvedUrl: resolved };
-}
-
-function matchingGitHubAttachmentResolutionRule(
+function matchingSignedRule(
   rawUrl: string,
   source: ImageSource | undefined,
   policy: ResolvedImageAuthPolicy,
 ): GitHubAttachmentResolutionRule | null {
-  if (!policy.token) return null;
-  if (source?.kind !== "github-issue") return null;
-  if (!policy.contentRepo || source.repo !== policy.contentRepo) return null;
-  let url: URL;
-  try {
-    url = new URL(rawUrl);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "https:") return null;
-  if (url.search || url.hash) return null;
+  if (source?.kind !== "github-issue" || source.repo !== policy.contentRepo) return null;
   for (const rule of policy.githubAttachmentResolutionRules) {
-    if (rule.sourceRepo !== source.repo) continue;
-    if (rule.canonicalHost !== url.host) continue;
-    rule.canonicalPathPattern.lastIndex = 0;
-    if (rule.canonicalPathPattern.test(url.pathname)) return rule;
+    if (rule.sourceRepo === source.repo && verifiedSignedAttachment(rawUrl, rule)) return rule;
   }
   return null;
 }
 
-async function resolveViaGitHubMarkdownApi(
+async function fetchVerifiedSignedImage(
   rawUrl: string,
-  repo: string,
-  rule: GitHubAttachmentResolutionRule,
+  source: ImageSource | undefined,
   fetchImpl: typeof fetch,
   policy: ResolvedImageAuthPolicy,
-): Promise<string | null> {
-  const res = await fetchImpl("https://api.github.com/markdown", {
-    method: "POST",
-    headers: {
-      Authorization: "Bearer " + policy.token,
-      Accept: "application/vnd.github+json",
-      "Content-Type": "application/json",
-      "X-GitHub-Api-Version": "2022-11-28",
-      "User-Agent": "gblog-builder",
-    },
-    body: JSON.stringify({
-      text: "![gblog-attachment](<" + rawUrl + ">)",
-      mode: "gfm",
-      context: repo,
-    }),
-  });
-  if (!res.ok) return null;
-  return firstVerifiedSignedAttachmentUrl(await res.text(), rule);
-}
-
-function firstVerifiedSignedAttachmentUrl(
-  html: string,
-  rule: GitHubAttachmentResolutionRule,
-): string | null {
-  const fragment = parse5.parseFragment(html) as any;
-  for (const value of collectHtmlAttrValues(fragment, ["src", "href"])) {
-    let url: URL;
-    try {
-      url = new URL(value);
-    } catch {
+): Promise<Response | null> {
+  let current = new URL(rawUrl);
+  const seen = new Set<string>();
+  for (let hop = 0; hop <= 5; hop++) {
+    const key = current.toString();
+    if (seen.has(key) || !matchingSignedRule(key, source, policy)) return null;
+    seen.add(key);
+    const res = await fetchWithHeaders(fetchImpl, key);
+    if (res.status >= 200 && res.status < 300) return res;
+    const redirect = redirectTarget(res, current);
+    if (redirect) {
+      current = redirect;
       continue;
     }
-    if (url.protocol !== "https:") continue;
-    if (url.host !== rule.signedHost) continue;
-    if (!url.searchParams.has(rule.signedQueryParam)) continue;
-    rule.signedPathPattern.lastIndex = 0;
-    if (rule.signedPathPattern.test(url.pathname)) return url.toString();
+    console.log("[图片] 下载 HTTP " + res.status);
+    return null;
   }
   return null;
-}
-
-function collectHtmlAttrValues(node: any, names: readonly string[]): string[] {
-  const out: string[] = [];
-  const wanted = new Set(names);
-  const visit = (n: any) => {
-    if (Array.isArray(n?.attrs)) {
-      for (const attr of n.attrs) {
-        if (wanted.has(attr.name) && typeof attr.value === "string") out.push(attr.value);
-      }
-    }
-    for (const child of n?.childNodes ?? []) visit(child);
-  };
-  visit(node);
-  return out;
 }
 
 async function fetchWithHeaders(
   fetchImpl: typeof fetch,
   url: string,
-  token?: string,
 ): Promise<Response> {
   const headers: Record<string, string> = { "User-Agent": "gblog-builder" };
-  if (token) headers.Authorization = "Bearer " + token;
-  return await fetchImpl(url, { headers, redirect: "manual" });
+  return await fetchImpl(url, {
+    headers,
+    redirect: "manual",
+    signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
+  });
 }
 
 function redirectTarget(res: Response, current: URL): URL | null {
@@ -291,7 +185,7 @@ function redirectTarget(res: Response, current: URL): URL | null {
   if (!location) return null;
   try {
     const next = new URL(location, current);
-    if (next.protocol !== "http:" && next.protocol !== "https:") return null;
+    if (next.protocol !== "https:") return null;
     return next;
   } catch {
     return null;
@@ -300,15 +194,19 @@ function redirectTarget(res: Response, current: URL): URL | null {
 
 async function responseToDownloadedImage(
   res: Response,
-  url: string,
   webp?: WebpOption,
 ): Promise<DownloadedImage> {
   const ct = (res.headers.get("content-type") || "")
     .split(";")[0]!
     .trim()
     .toLowerCase();
-  const ext = TYPE_EXT[ct] || extFromUrl(url) || "bin";
-  const bytes = new Uint8Array(await res.arrayBuffer());
+  const bytes = await readLimitedBytes(res);
+  const ext = detectImageExt(bytes);
+  if (!ext) throw new Error("图片字节格式无效");
+  const declared = TYPE_EXT[ct];
+  if (declared && declared !== ext) throw new Error("图片 Content-Type 与字节冲突");
+  if (ct && !declared && ct !== "application/octet-stream")
+    throw new Error("图片 Content-Type 不受支持");
 
   // WebP 转码: 仅启用 + 可转码格式; 单次解码出 webp 字节 + 输出尺寸. 失败回退原图.
   if (webp?.enabled && TRANSCODABLE.has(ext)) {
@@ -319,6 +217,50 @@ async function responseToDownloadedImage(
   // 未转码 (跳过/失败/禁用): 读尺寸 (消 CLS), 保留原字节与扩展名.
   const size = await readImageSize(bytes);
   return { bytes, ext, ...size };
+}
+
+async function readLimitedBytes(res: Response): Promise<Uint8Array> {
+  const rawLength = res.headers.get("content-length");
+  if (rawLength) {
+    const declared = Number(rawLength);
+    if (Number.isFinite(declared) && declared > MAX_IMAGE_BYTES)
+      throw new Error("图片超过 10 MiB");
+  }
+  if (!res.body) return new Uint8Array();
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_IMAGE_BYTES) {
+      await reader.cancel().catch(() => {});
+      throw new Error("图片超过 10 MiB");
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+function detectImageExt(bytes: Uint8Array): string | null {
+  const starts = (...values: number[]): boolean => values.every((v, i) => bytes[i] === v);
+  if (starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "png";
+  if (starts(0xff, 0xd8, 0xff)) return "jpg";
+  const ascii = (start: number, end: number): string =>
+    new TextDecoder().decode(bytes.subarray(start, end));
+  if (ascii(0, 6) === "GIF87a" || ascii(0, 6) === "GIF89a") return "gif";
+  if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "webp";
+  if (ascii(0, 2) === "BM") return "bmp";
+  const text = new TextDecoder().decode(bytes).replace(/^\uFEFF/, "").trimStart();
+  if (/^(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?:\s|>)/i.test(text)) return "svg";
+  return null;
 }
 
 /**

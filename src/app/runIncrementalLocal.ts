@@ -13,6 +13,7 @@ import type {
   Markdown,
   TemplateProvider,
   ThemeManifest,
+  RemoteImageDownloader,
 } from "../domain/types.ts";
 import { postDirDepth, rootPrefixFor } from "../domain/config.ts";
 import { loadPages, savePages } from "../domain/manifestService.ts";
@@ -34,7 +35,7 @@ export interface IncrementalLocalDeps {
   manifest: ThemeManifest;
   chrome: ChromeVars;
   feedRenderer: FeedRenderer;
-  images?: ImageDownloader; // 远程图 (本地 md 正文偶含远程图)
+  images?: RemoteImageDownloader; // 远程图 (本地 md 正文偶含远程图)
   highlighter?: Highlighter;
   // 本地相对图 reader 工厂 (端口-适配器: app 不直接 new infra).
   localImageReader?: (baseDir: string) => ImageDownloader;

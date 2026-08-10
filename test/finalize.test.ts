@@ -2,7 +2,7 @@ import { test, expect, describe } from "bun:test";
 import { finalizeContent } from "../src/domain/finalize.ts";
 import { hashLocalImage, hashUrl } from "../src/domain/imageService.ts";
 import { memFileStore } from "./fakes.ts";
-import type { ImageDownloader } from "../src/domain/types.ts";
+import type { ImageDownloader, RemoteImageDownloader } from "../src/domain/types.ts";
 
 // reader: 按 relSrc 返回字节; 远程 downloader: 按 url 返回字节. 未命中 null.
 function reader(map: Record<string, { bytes: Uint8Array; ext: string; width?: number; height?: number }>): ImageDownloader {
@@ -11,6 +11,15 @@ function reader(map: Record<string, { bytes: Uint8Array; ext: string; width?: nu
       const hit = map[s];
       return hit ? { ...hit, sourceBytes: hit.bytes, sourceExt: hit.ext } : null;
     },
+  };
+}
+
+function remoteReader(
+  map: Record<string, { bytes: Uint8Array; ext: string; width?: number; height?: number }>,
+): RemoteImageDownloader {
+  return {
+    resolve: (url) => ({ kind: "download", url, cacheUrl: url }),
+    download: async (url) => map[url] ?? null,
   };
 }
 
@@ -51,7 +60,7 @@ describe("finalizeContent (本地图通道扩展)", () => {
   test("本地图先行: 远程图改写产物不被本地通道误扫", async () => {
     const fs = memFileStore();
     const localImages = reader({ "local/a.png": { bytes, ext: "png" } });
-    const images = reader({ "https://x/r.png": { bytes, ext: "png" } });
+    const images = remoteReader({ "https://x/r.png": { bytes, ext: "png" } });
     const { html } = await finalizeContent(
       '<img src="local/a.png"><img src="https://x/r.png">',
       { fs, imgDir, relPrefix, localImages, images },
@@ -81,7 +90,7 @@ describe("finalizeContent (assets 透传, 供 full 孤儿回收)", () => {
   test("远程图与本地图 assets 合并", async () => {
     const fs = memFileStore();
     const localImages = reader({ "local/a.png": { bytes, ext: "png" } });
-    const images = reader({ "https://x/r.png": { bytes, ext: "png" } });
+    const images = remoteReader({ "https://x/r.png": { bytes, ext: "png" } });
     const { assets } = await finalizeContent(
       '<img src="local/a.png"><img src="https://x/r.png">',
       { fs, imgDir, relPrefix, localImages, images },
@@ -139,7 +148,8 @@ describe("finalizeContent sanitizer 与远程来源上下文", () => {
     const fs = memFileStore();
     const source = { kind: "github-issue" as const, repo: "owner/repo", issueNumber: 3 };
     const seen: unknown[] = [];
-    const images: ImageDownloader = {
+    const images: RemoteImageDownloader = {
+      resolve: (url) => ({ kind: "download", url, cacheUrl: url }),
       download: async (_url, imageSource) => {
         seen.push(imageSource);
         return { bytes: new Uint8Array([1]), ext: "png" };
@@ -163,5 +173,25 @@ describe("finalizeContent sanitizer 与远程来源上下文", () => {
         relPrefix,
       }),
     ).rejects.toThrow("可能泄露凭据");
+  });
+
+  test("只有 verified download 决策的 img[src] 可穿过 sanitizer 并立即本地化", async () => {
+    const signed =
+      "https://private-user-images.githubusercontent.com/1/2-d3455b90-f94f-4013-a00a-ebaff090635e.png?jwt=top-secret";
+    const canonical =
+      "https://github.com/user-attachments/assets/d3455b90-f94f-4013-a00a-ebaff090635e";
+    const images: RemoteImageDownloader = {
+      resolve: () => ({ kind: "download", url: signed, cacheUrl: canonical }),
+      download: async () => ({ bytes: new Uint8Array([1]), ext: "png" }),
+    };
+    const { html } = await finalizeContent(`<img src="${signed}">`, {
+      fs: memFileStore(),
+      imgDir,
+      relPrefix,
+      images,
+      imageSource: { kind: "github-issue", repo: "owner/repo", issueNumber: 3 },
+    });
+    expect(html).not.toContain("jwt=");
+    expect(html).toContain(`${relPrefix}${hashUrl(canonical)}.png`);
   });
 });
