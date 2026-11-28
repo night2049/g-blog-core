@@ -12,23 +12,23 @@
   "devDependencies": {
     "@types/bun": "latest",
     "@types/katex": "^0.16.8",
-    "@types/sanitize-html": "^2.16.1",
-    "happy-dom": "^20.10.6",
+    "@types/sanitize-html": "^2.16.2",
+    "happy-dom": "^21.0.4",
     "typescript": "^5"
   },
   "dependencies": {
-    "@tailwindcss/cli": "^4.3.1",
+    "@tailwindcss/cli": "^4.3.5",
     "@tailwindcss/typography": "^0.5.20",
-    "feed": "^5.2.1",
+    "feed": "^6.0.0",
     "github-slugger": "^2.0.0",
-    "highlight.js": "^11.11.1",
-    "katex": "^0.17.0",
-    "medium-zoom": "^1.1.0",
-    "parse5": "^8.0.1",
+    "highlight.js": "^11.12.0",
+    "katex": "^0.19.1",
+    "medium-zoom": "^1.1.2",
+    "parse5": "^8.1.1",
     "roughjs": "^4.6.6",
-    "sanitize-html": "^2.17.5",
+    "sanitize-html": "^2.18.2",
     "sharer.js": "^0.5.4",
-    "tailwindcss": "^4.3.1",
+    "tailwindcss": "^4.3.5",
     "tocbot": "^4.36.8"
   }
 }
